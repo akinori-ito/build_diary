@@ -12,6 +12,7 @@ from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path
 from typing import Iterable
+from urllib.parse import urlsplit
 
 try:
     import tomllib
@@ -28,6 +29,7 @@ except ModuleNotFoundError:
 
 DATE_FILE_RE = re.compile(r"^(\d{8})\.txt$")
 PHOTO_LINE_RE = re.compile(r"^#\s*(.*?)\s*$")
+LINK_RE = re.compile(r"\[([^\[\]\n]+)\]\(([^\s()]+)\)")
 SUPPORTED_IMAGES = {".jpg", ".jpeg", ".png", ".webp", ".gif", ".bmp", ".tif", ".tiff"}
 PLACEHOLDER_MARKER = "ここに"
 
@@ -237,13 +239,36 @@ def page_shell(title: str, body: str, css_href: str = "style.css") -> str:
 """
 
 
+def render_text(text: str) -> str:
+    """Render inline links while escaping all other input."""
+    parts = []
+    end = 0
+    for match in LINK_RE.finditer(text):
+        label, url = match.groups()
+        try:
+            parsed = urlsplit(url)
+            safe = (not any(ord(char) < 32 or ord(char) == 127 for char in url)
+                    and "\\" not in url
+                    and ((parsed.scheme.lower() in {"http", "https"} and bool(parsed.netloc))
+                         or (not parsed.scheme and not parsed.netloc and not url.startswith("//"))))
+        except ValueError:
+            safe = False
+        if not safe:
+            continue
+        parts.append(html.escape(text[end:match.start()]))
+        parts.append(f'<a href="{html.escape(url, quote=True)}">{html.escape(label)}</a>')
+        end = match.end()
+    parts.append(html.escape(text[end:]))
+    return "".join(parts)
+
+
 def render_entry(entry: Entry, previous: Entry | None, following: Entry | None,
                  photo_map: dict[str, Path], thumbnail_dir: str) -> str:
     parts = ["<main>", f"  <h1>{html.escape(entry.title)}</h1>", '  <article class="diary-entry">']
     for kind, value in entry.blocks:
         if kind == "text":
             assert isinstance(value, str)
-            parts.append(f"    <p>{html.escape(value)}</p>")
+            parts.append(f"    <p>{render_text(value)}</p>")
         else:
             assert isinstance(value, list)
             parts.append('    <div class="photo-row">')
